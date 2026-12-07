@@ -437,6 +437,60 @@ try {
       `expected the openai-key pattern to fire, got ${JSON.stringify(packed.redactions)}`)
   }
 
+  /* Assigned secrets in the shapes config files actually use. The old pattern
+     needed a word boundary before the keyword and no quote after it, so JSON
+     `"api_key": "…"`, a prefixed `DEEPSEEK_API_KEY="…"` and an unquoted YAML
+     value all left the machine verbatim (measured: 3 of 4 shapes leaked). A key
+     without a vendor prefix (no `sk-`) is the case only this pattern can catch. */
+  {
+    const shapesDir = join(root, 'secret-shapes')
+    await mkdir(shapesDir, { recursive: true })
+    const RAW = 'abcdEFGH1234ijklMNOP5678qrst'
+    const shapes = {
+      'config.json': `{\n  "name": "demo",\n  "api_key": "${RAW}"\n}\n`,
+      'settings.py': `DEEPSEEK_API_KEY="${RAW}"\nSECRET_KEY = '${RAW}'\n`,
+      'conf.yaml': `provider:\n  api_key: ${RAW}\n  client_secret: ${RAW}\n`,
+      'app.js': `const apiKey = "${RAW}"\n`,
+    }
+    for (const [name, body] of Object.entries(shapes)) {
+      const file = join(shapesDir, name)
+      await writeFile(file, body, 'utf8')
+      const packed = await collectPathContext(
+        `评审 ${file}`, 4000, workspace, 0, false, [shapesDir], workspace, false,
+      )
+      assert.equal(packed.text.includes(RAW), false,
+        `${name}: an assigned secret must not reach the provider`)
+      assert.ok(packed.redactions.some((r) => r.patterns.includes('assigned-secret')),
+        `${name}: expected assigned-secret to fire, got ${JSON.stringify(packed.redactions)}`)
+    }
+    /* Only the value is masked: the reviewer still sees which setting exists. */
+    const kept = await collectPathContext(
+      `评审 ${join(shapesDir, 'config.json')}`, 4000, workspace, 0, false, [shapesDir], workspace, false,
+    )
+    assert.equal(kept.text.includes('"api_key": "[已脱敏:assigned-secret]"'), true,
+      'the key name must survive redaction')
+
+    /* No false positives on ordinary code and prose: a long identifier on the
+       right of `token =`, a value on the NEXT line after `Password:`, and short
+       numeric settings must all pass through untouched. */
+    const benign = join(shapesDir, 'benign.py')
+    const benignBody = [
+      'token = build_authorization_header_for_request(user)',
+      'access_token = response_payload_access_token_value',
+      'max_tokens = 16384',
+      'Password:',
+      './config_v2ray_client.sh --install-everything-now',
+      '',
+    ].join('\n')
+    await writeFile(benign, benignBody, 'utf8')
+    const clean = await collectPathContext(
+      `评审 ${benign}`, 4000, workspace, 0, false, [shapesDir], workspace, false,
+    )
+    assert.equal(clean.redactions.length, 0,
+      `ordinary code must not be redacted, got ${JSON.stringify(clean.redactions)}`)
+    assert.equal(clean.text.includes(benignBody.trim()), true, 'benign content must pass through intact')
+  }
+
   /* The path-shape rule that keeps prose from suppressing the workspace fallback
      must itself be anchored: `/cancel` is noise, a drive path is a request. */
   for (const [token, expected, why] of [

@@ -268,7 +268,7 @@ else
 - **附件安全**：`@mention` 只解析到工作区内（拒绝 `..` 穿越）；路径附件拒绝符号链接、密钥类文件（`.env`/`.pem`/`.key`/`.ssh`/`.aws`/`.kube`/`id_rsa` 等）、二进制与 >1MB 文件；skill 只读加载、脚本不执行。
   - **fail-closed 路径许可（0.2.28）**：默认只允许**会话工作区**与**调用方目录**。问题里写出的其他绝对路径会被拒绝，除非列在 `attachRoots` 里，或置 `allowExternalPaths: true`（逃生舱，恢复 0.2.27 之前"任意本机路径可读"的行为）。
     > 收紧前实测：默认配置下，问题里写一个工作区外的绝对路径，其内容**真的进入附件**（canary 命中）。原因是 `permitted` 写成 `attachRoots.length === 0 || ...` —— 空 allowlist 等于不做限制。对 agent 生成的问题，这是一条无需要用户有意的间接外发通道。
-  - **内容级密钥扫描（0.2.28）**：文件名规则（`SECRET_NAME`）只挡名字自曝的文件，挡不住粘在 README / notebook 里的密钥。出站前按 `sk-` / `ghp_` / `github_pat_` / `AKIA` / `xox[baprs]-` / `AIza` / `-----BEGIN … PRIVATE KEY` / `token=「长字面量」` 扫描并**脱敏**为 `[已脱敏:<模式>]`，附件头部与快照 `filesRedactions` 如实报出被脱敏的文件与模式。
+  - **内容级密钥扫描（0.2.28）**：文件名规则（`SECRET_NAME`）只挡名字自曝的文件，挡不住粘在 README / notebook 里的密钥。出站前按 `sk-` / `ghp_` / `github_pat_` / `AKIA` / `xox[baprs]-` / `AIza` / `-----BEGIN … PRIVATE KEY` / 「密钥名 = 长字面量」（键名可带前后缀与引号，如 `DEEPSEEK_API_KEY="…"`、JSON `"api_key": "…"`、YAML `api_key: …`；不带引号的值须含数字，避免误伤代码里的长标识符；只遮值、保留键名）扫描并**脱敏**为 `[已脱敏:<模式>]`，附件头部与快照 `filesRedactions` 如实报出被脱敏的文件与模式。
     > 选择脱敏而非拒读：整份丢弃会破坏"只是记录密钥格式"的合法评审，且被拒文件对评审者同样不可见。但脱敏**不静默** —— 评审者会知道哪一处不可见。
   - **reparse point（junction/符号链接）**：工作区内的 junction 指向工作区外时**不会被跟进**。
     走查向来拒绝树内的链接，但**根节点**曾经没有守卫——`statSafe` 用 `stat`（跟随），

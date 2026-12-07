@@ -176,7 +176,18 @@ const SECRET_CONTENT = [
   ['slack-token', /\bxox[baprs]-[A-Za-z0-9-]{10,}/],
   ['google-api-key', /\bAIza[0-9A-Za-z_-]{30,}/],
   ['private-key', /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
-  ['assigned-secret', /\b(?:api[_-]?key|secret|passwd|password|access[_-]?token|auth[_-]?token|token)\s*[:=]\s*["']([A-Za-z0-9_\-+/]{24,})["']/i],
+  /*
+   * A long literal assigned to a secret-named key. The key may carry a prefix or
+   * suffix (`DEEPSEEK_API_KEY`, `client_secret`, `SECRET_KEY`), may itself be
+   * quoted (JSON `"api_key": "…"`), and the value may be unquoted (YAML / .ini /
+   * .env style). The old form required a word boundary before the keyword and
+   * no quote after it, so `DEEPSEEK_API_KEY="…"` and JSON `"api_key": "…"` —
+   * the two commonest shapes — left the machine verbatim. An unquoted value
+   * must contain a digit, so a long identifier on the right of `token = …` in
+   * source code is not mistaken for a key. Only the value is masked: the key
+   * name stays, so the reviewer still sees which setting exists.
+   */
+  ['assigned-secret', /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{0,40}?(?:api[_-]?key|secret|passwd|password|access[_-]?token|auth[_-]?token|token)[A-Za-z0-9_-]{0,20}["']?[ \t]*[:=][ \t]*(?:["'](?<qv>[A-Za-z0-9_\-+/.=]{24,})["']|(?=[A-Za-z0-9_\-+/.=]*\d)(?<uv>[A-Za-z0-9_\-+/.=]{24,})(?![A-Za-z0-9_\-+/.=(]))/i],
 ]
 
 /**
@@ -195,7 +206,11 @@ function redactSecrets(text) {
     const global = new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`)
     if (!global.test(out)) continue
     hits.push(name)
-    out = out.replace(global, (match) => `[已脱敏:${name}]`)
+    out = out.replace(global, (match, ...rest) => {
+      const groups = rest[rest.length - 1]
+      const value = groups !== null && typeof groups === 'object' ? (groups.qv || groups.uv) : undefined
+      return typeof value === 'string' ? match.replace(value, `[已脱敏:${name}]`) : `[已脱敏:${name}]`
+    })
   }
   return { text: out, hits }
 }
